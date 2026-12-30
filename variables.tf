@@ -21,7 +21,7 @@ variable "roles" {
     connection_limit          = optional(number)
     encrypted_password        = optional(bool)
     password                  = optional(string)
-    roles                     = optional(list(string))
+    roles                     = optional(list(string)) # memberships; not authoritative, see README "Role membership"
     search_path               = optional(list(string))
     valid_until               = optional(string)
     skip_drop_role            = optional(bool)
