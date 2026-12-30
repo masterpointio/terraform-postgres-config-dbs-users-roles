@@ -11,10 +11,8 @@ variables {
     }]
 
     roles = [{
-        role = {
-            name = "app_user"
-            password = "app_user_password"
-        }
+        name = "app_user"
+        password = "app_user_password"
         default_privileges = [
           {
             role = "app_user"
@@ -43,40 +41,37 @@ variables {
             privileges = ["ALL"]
           }
         ]
-        database_grants = {
+        database_grants = [{
             role = "app_user"
             database = "app2"
             object_type = "database"
             privileges = ["CONNECT"]
-        }
-        schema_grants = {
+        }]
+        schema_grants = [{
           role        = "app_user"
           database    = "app2"
           schema      = "public"
           object_type = "schema"
-          objects     = ["public"]
           privileges  = ["USAGE"]
-        }
-        sequence_grants = {
+        }]
+        sequence_grants = [{
             role        = "app_user"
             database    = "app2"
             schema      = "public"
             object_type = "sequence"
             objects     = [] # all sequences
             privileges  = ["USAGE", "SELECT"]
-        }
-        table_grants = {
+        }]
+        table_grants = [{
             role        = "app_user"
             database    = "app2"
             schema      = "public"
             object_type = "table"
             objects     = [] # all tables
             privileges  = ["SELECT"]
-        }
+        }]
     }, {
-        role = {
-            name = "app_user2"
-        }
+        name = "app_user2"
     }]
 }
 
@@ -188,7 +183,7 @@ run "validate_roles_with_password" {
   assert {
     condition     = postgresql_role.role["app_user"].password == "app_user_password"
     error_message = "Role should have correct password"
-  } 
+  }
 }
 
 
@@ -205,7 +200,7 @@ run "validate_roles_with_random_password" {
   }
 
   assert {
-    condition = alltrue([for c in ["!", "#", "$", "%", "^", "&", "*", "(", ")", "<", ">", "-", "_"] : length(split(c, postgresql_role.role["app_user2"].password)) == 1])
+    condition     = alltrue([for c in ["!", "#", "$", "%", "^", "&", "*", "(", ")", "<", ">", "-", "_"] : length(split(c, postgresql_role.role["app_user2"].password)) == 1])
     error_message = "Password contains forbidden special characters"
   }
 }
