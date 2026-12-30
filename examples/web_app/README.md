@@ -20,7 +20,7 @@ terraform init
 cat fixtures.auto.vars
 
 terraform plan
-terraform apply
+terraform apply -parallelism=1
 ```
 
 ## Roles and Permissions

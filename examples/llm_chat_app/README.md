@@ -6,9 +6,9 @@ This example shows how to create a comprehensive role-based access control (RBAC
 
 1. **PostgreSQL running locally** (e.g., via Homebrew: `brew services start postgresql@17`)
 
-2. **Create an admin user** with CREATEROLE privilege:
+2. **Create an admin user** with the CREATEROLE and CREATEDB privileges:
    ```bash
-   psql postgres -c "CREATE ROLE admin_user LOGIN CREATEROLE PASSWORD 'insecure-pass-for-demo-admin-user';"
+   psql postgres -c "CREATE ROLE admin_user LOGIN CREATEROLE CREATEDB PASSWORD 'insecure-pass-for-demo-admin-user';"
    psql postgres -c "GRANT pg_monitor TO admin_user WITH ADMIN OPTION;"
    ```
 
@@ -23,9 +23,11 @@ tofu init
 # Preview the changes
 tofu plan
 
-# Apply the configuration
-tofu apply
+# Apply the configuration, one resource at a time
+tofu apply -parallelism=1
 ```
+
+`-parallelism=1` is required. Without it, the apply fails with `deadlock detected` on PostgreSQL 16 and later. See [Apply and destroy with `-parallelism=1`](../../README.md#apply-and-destroy-with--parallelism1).
 
 ## Verify the Setup
 

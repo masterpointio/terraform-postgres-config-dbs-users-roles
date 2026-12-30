@@ -152,6 +152,7 @@ roles = [
 Each membership is its own `postgresql_grant_role` resource, so adding or removing an entry changes only that membership and never recreates the role.
 
 - Memberships are not authoritative. A membership granted outside this module is left in place.
+- Do not apply with `-refresh=false`. The provider re-grants a role's memberships from state whenever it updates that role. If the state is stale, the role loses the memberships that the state does not list, until the next apply with a refresh.
 - On PostgreSQL 16 and later, the provider user needs `ADMIN OPTION` on every role it grants that it did not create.
 
 ### Several grants in one schema

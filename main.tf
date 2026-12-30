@@ -1,5 +1,5 @@
 locals {
-  # Roles without an explicit password get one from random_password.
+  # A role's generated password is used only when the role has no explicit password.
   _roles_with_passwords = [for role in var.roles : merge(role, {
     password = role.password != null ? role.password : random_password.user_password[role.name].result
   })]
@@ -66,7 +66,8 @@ locals {
 
 resource "random_password" "user_password" {
   # Keyed by role name, so that removing or reordering roles does not rotate the other passwords.
-  for_each = toset([for role in var.roles : role.name if role.password == null])
+  # One for every role: a filter on `password` would make for_each fail when a password is sensitive or unknown.
+  for_each = toset([for role in var.roles : role.name])
 
   length = 33
   # Leave special characters out to avoid quoting and other issues.

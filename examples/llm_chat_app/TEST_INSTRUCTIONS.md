@@ -7,7 +7,8 @@ This directory contains scripts to apply the Terraform configuration and run ver
 1. PostgreSQL instance running on `localhost:5432`
 2. Admin user created:
    ```sql
-   CREATE ROLE admin_user LOGIN CREATEROLE PASSWORD 'insecure-pass-for-demo-admin-user';
+   CREATE ROLE admin_user LOGIN CREATEROLE CREATEDB PASSWORD 'insecure-pass-for-demo-admin-user';
+   GRANT pg_monitor TO admin_user WITH ADMIN OPTION;
    ```
 3. OpenTofu (tofu) installed
 4. psql client installed
@@ -39,7 +40,7 @@ chmod +x 1_apply_terraform.sh
 ./1_apply_terraform.sh
 ```
 
-This runs `tofu apply -auto-approve` to create:
+This runs `tofu apply -auto-approve -parallelism=1` to create:
 
 - Database: `llm_chat_app`
 - Roles: migration, group roles (rw/ro), login roles (fastapi_rw, fastapi_ro, pipeline_rw, pipeline_ro)
@@ -126,7 +127,7 @@ A plain `tofu destroy` fails while the test objects exist, because the roles sti
 
 ### Permission Denied
 
-- Ensure `admin_user` role exists and has CREATEROLE privilege
+- Ensure `admin_user` role exists and has the CREATEROLE and CREATEDB privileges
 - Check the password in `fixtures.auto.tfvars` matches your setup
 
 ### Role Already Exists

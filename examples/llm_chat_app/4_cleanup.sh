@@ -45,7 +45,15 @@ tofu destroy -auto-approve -parallelism=1 || echo "tofu destroy failed, continui
 echo ""
 echo "Step 4: Dropping anything that tofu destroy left behind (safety net)..."
 # Role names come from config.yaml, so this list cannot go out of date.
-mapfile -t ROLES < <(awk '/^roles:/{in_roles=1; next} /^[a-z_]+:/{in_roles=0} in_roles && /^  - name:/{print $3}' config.yaml)
+# A read loop, not mapfile: macOS ships bash 3.2, which has no mapfile.
+ROLES=()
+while IFS= read -r role; do
+  ROLES+=("${role}")
+done < <(awk '/^roles:/{in_roles=1; next} /^[a-z_]+:/{in_roles=0} in_roles && /^  - name:/{print $3}' config.yaml)
+if [ "${#ROLES[@]}" -eq 0 ]; then
+  echo "No roles found in config.yaml"
+  exit 1
+fi
 {
   echo "DROP DATABASE IF EXISTS llm_chat_app;"
   for role in "${ROLES[@]}"; do
