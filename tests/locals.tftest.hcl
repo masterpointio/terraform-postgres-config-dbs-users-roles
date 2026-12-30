@@ -114,11 +114,10 @@ run "grant_role_defaults_to_parent_role_name" {
     databases = []
     roles = [{
       name = "app_owner"
-      database_grants = {
-        database    = "app_db"
-        object_type = "database"
-        privileges  = ["CONNECT"]
-      }
+      database_grants = [{
+        database   = "app_db"
+        privileges = ["CONNECT"]
+      }]
       schema_grants = [{
         database    = "app_db"
         schema      = "app"
@@ -158,7 +157,7 @@ run "grant_role_defaults_to_parent_role_name" {
 
   assert {
     condition     = local.database_grants_map["app_owner-app_db"].role == "app_owner"
-    error_message = "database_grants.role should default to the parent role name"
+    error_message = "database_grants[].role should default to the parent role name"
   }
 
   assert {
@@ -280,4 +279,197 @@ run "duplicate_role_names_with_different_attributes_are_rejected" {
   }
 
   expect_failures = [var.roles]
+}
+
+# -----------------------------------------------------------------------------
+# Test: One role can have several table grants, sequence grants or default
+# privileges in the same schema when the additional entries set a `key`.
+# An entry without `key` keeps the short map key.
+# -----------------------------------------------------------------------------
+
+run "several_grants_in_one_schema_with_key" {
+  command = plan
+
+  providers = {
+    postgresql = postgresql.mock
+  }
+
+  variables {
+    databases = []
+    roles = [{
+      name = "svc"
+      table_grants = [
+        { database = "db", schema = "app", objects = ["users"], privileges = ["SELECT"] },
+        { key = "audit", database = "db", schema = "app", objects = ["audit"], privileges = ["INSERT"] },
+      ]
+      sequence_grants = [
+        { database = "db", schema = "app", objects = ["users_id_seq"], privileges = ["USAGE"] },
+        { key = "jobs", database = "db", schema = "app", objects = ["jobs_id_seq"], privileges = ["SELECT"] },
+      ]
+      default_privileges = [
+        { database = "db", schema = "app", owner = "migrator", object_type = "table", privileges = ["SELECT"] },
+        { key = "admin", database = "db", schema = "app", owner = "admin", object_type = "table", privileges = ["SELECT"] },
+      ]
+    }]
+  }
+
+  assert {
+    condition     = toset(keys(local.table_grants_map)) == toset(["svc-app-db", "svc-app-db-audit"])
+    error_message = "A table grant's `key` should be added to its map key"
+  }
+
+  assert {
+    condition     = toset(keys(local.sequence_grants_map)) == toset(["svc-app-db", "svc-app-db-jobs"])
+    error_message = "A sequence grant's `key` should be added to its map key"
+  }
+
+  assert {
+    condition     = toset(keys(local.default_privileges_map)) == toset(["svc-db-app-table", "svc-db-app-table-admin"])
+    error_message = "A default privilege's `key` should be added to its map key"
+  }
+}
+
+run "table_grants_sharing_a_key_are_rejected" {
+  command = plan
+
+  providers = {
+    postgresql = postgresql.mock
+  }
+
+  variables {
+    databases = []
+    roles = [{
+      name = "svc"
+      table_grants = [
+        { database = "db", schema = "app", objects = ["users"], privileges = ["SELECT"] },
+        { database = "db", schema = "app", objects = ["audit"], privileges = ["INSERT"] },
+      ]
+    }]
+  }
+
+  expect_failures = [var.roles]
+}
+
+run "default_privileges_sharing_a_key_are_rejected" {
+  command = plan
+
+  providers = {
+    postgresql = postgresql.mock
+  }
+
+  variables {
+    databases = []
+    roles = [{
+      name = "ro"
+      default_privileges = [
+        { database = "db", schema = "app", owner = "migrator", object_type = "table", privileges = ["SELECT"] },
+        { database = "db", schema = "app", owner = "admin", object_type = "table", privileges = ["SELECT"] },
+      ]
+    }]
+  }
+
+  expect_failures = [var.roles]
+}
+
+# -----------------------------------------------------------------------------
+# Test: database_grants is a list, so one role can have grants on several
+# databases. `object_type` defaults to "database".
+# -----------------------------------------------------------------------------
+
+run "database_grants_on_several_databases" {
+  command = plan
+
+  providers = {
+    postgresql = postgresql.mock
+  }
+
+  variables {
+    databases = []
+    roles = [{
+      name = "svc"
+      database_grants = [
+        { database = "db1", privileges = ["CONNECT"] },
+        { database = "db2", privileges = ["CONNECT", "TEMPORARY"] },
+      ]
+    }]
+  }
+
+  assert {
+    condition     = toset(keys(postgresql_grant.database_access)) == toset(["svc-db1", "svc-db2"])
+    error_message = "Each database_grants entry should create one grant"
+  }
+
+  assert {
+    condition     = postgresql_grant.database_access["svc-db1"].object_type == "database"
+    error_message = "database_grants[].object_type should default to \"database\""
+  }
+}
+
+run "duplicate_database_grants_are_rejected" {
+  command = plan
+
+  providers = {
+    postgresql = postgresql.mock
+  }
+
+  variables {
+    databases = []
+    roles = [{
+      name = "svc"
+      database_grants = [
+        { database = "db1", privileges = ["CONNECT"] },
+        { database = "db1", privileges = ["TEMPORARY"] },
+      ]
+    }]
+  }
+
+  expect_failures = [var.roles]
+}
+
+run "duplicate_schema_grants_are_rejected" {
+  command = plan
+
+  providers = {
+    postgresql = postgresql.mock
+  }
+
+  variables {
+    databases = []
+    roles = [{
+      name = "svc"
+      schema_grants = [
+        { database = "db1", schema = "app", privileges = ["USAGE"] },
+        { database = "db1", schema = "app", privileges = ["CREATE"] },
+      ]
+    }]
+  }
+
+  expect_failures = [var.roles]
+}
+
+# -----------------------------------------------------------------------------
+# Test: Generated passwords are keyed by role name, and only roles without an
+# explicit password get one. Reordering var.roles gives the same keys.
+# -----------------------------------------------------------------------------
+
+run "generated_passwords_are_keyed_by_role_name" {
+  command = plan
+
+  providers = {
+    postgresql = postgresql.mock
+  }
+
+  variables {
+    databases = []
+    roles = [
+      { name = "c" },
+      { name = "has_password", password = "explicit" },
+      { name = "a" },
+    ]
+  }
+
+  assert {
+    condition     = toset(keys(random_password.user_password)) == toset(["a", "c"])
+    error_message = "random_password should exist only for roles without a password, keyed by role name"
+  }
 }

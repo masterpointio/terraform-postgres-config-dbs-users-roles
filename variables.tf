@@ -32,18 +32,19 @@ variable "roles" {
     # Grants for this role. Each grant's `role` defaults to this entry's `name`.
     default_privileges = optional(list(object({
       role        = optional(string) # defaults to the parent role's name
+      key         = optional(string) # needed only to tell apart entries that otherwise share a key
       database    = string
       schema      = string
       owner       = string
       object_type = string
       privileges  = list(string)
     })))
-    database_grants = optional(object({
+    database_grants = optional(list(object({
       role        = optional(string) # defaults to the parent role's name
       database    = string
-      object_type = string
+      object_type = optional(string, "database")
       privileges  = list(string)
-    }))
+    })))
     schema_grants = optional(list(object({
       role        = optional(string) # defaults to the parent role's name
       database    = string
@@ -53,6 +54,7 @@ variable "roles" {
     })))
     sequence_grants = optional(list(object({
       role        = optional(string) # defaults to the parent role's name
+      key         = optional(string) # needed only to tell apart entries that otherwise share a key
       database    = string
       schema      = string
       object_type = optional(string, "sequence")
@@ -61,6 +63,7 @@ variable "roles" {
     })))
     table_grants = optional(list(object({
       role        = optional(string) # defaults to the parent role's name
+      key         = optional(string) # needed only to tell apart entries that otherwise share a key
       database    = string
       schema      = string
       object_type = optional(string, "table")
@@ -74,5 +77,30 @@ variable "roles" {
   validation {
     condition     = length(distinct([for role in var.roles : role.name])) == length(var.roles)
     error_message = "Each role in var.roles must have a unique `name`."
+  }
+
+  validation {
+    condition = alltrue([for keys in [
+      for role in var.roles : [for grant in coalesce(role.database_grants, []) : "${coalesce(grant.role, role.name)}/${grant.database}"]
+    ] : length(distinct(keys)) == length(keys)])
+    error_message = "A role can have only one `database_grants` entry per database. Merge the privileges into one entry."
+  }
+
+  validation {
+    condition = alltrue([for keys in [
+      for role in var.roles : [for grant in coalesce(role.schema_grants, []) : "${coalesce(grant.role, role.name)}/${grant.database}/${grant.schema}"]
+    ] : length(distinct(keys)) == length(keys)])
+    error_message = "A role can have only one `schema_grants` entry per database and schema. Merge the privileges into one entry."
+  }
+
+  validation {
+    condition = alltrue(flatten([for role in var.roles : [
+      for keys in [
+        [for grant in coalesce(role.table_grants, []) : "${coalesce(grant.role, role.name)}/${grant.database}/${grant.schema}/${coalesce(grant.key, "-")}"],
+        [for grant in coalesce(role.sequence_grants, []) : "${coalesce(grant.role, role.name)}/${grant.database}/${grant.schema}/${coalesce(grant.key, "-")}"],
+        [for grant in coalesce(role.default_privileges, []) : "${coalesce(grant.role, role.name)}/${grant.database}/${grant.schema}/${grant.object_type}/${coalesce(grant.key, "-")}"],
+      ] : length(distinct(keys)) == length(keys)
+    ]]))
+    error_message = "Two `table_grants`, `sequence_grants` or `default_privileges` entries of one role share a database and schema (and object_type). Set a different `key` on each additional entry."
   }
 }

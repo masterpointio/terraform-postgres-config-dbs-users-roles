@@ -1,7 +1,7 @@
 locals {
   # Roles without an explicit password get one from random_password.
-  _roles_with_passwords = [for idx, role in var.roles : merge(role, {
-    password = role.password != null ? role.password : random_password.user_password[idx].result
+  _roles_with_passwords = [for role in var.roles : merge(role, {
+    password = role.password != null ? role.password : random_password.user_password[role.name].result
   })]
 
   # Grant entries may omit `role`; when they do, it defaults to the parent role's name.
@@ -10,12 +10,18 @@ locals {
       for grant in coalesce(role.default_privileges, []) : merge(grant, { role = coalesce(grant.role, role.name) })
     ]
   ])
-  default_privileges_map = { for grant in local._default_privileges : format("%s-%s-%s-%s", grant.role, grant.database, grant.schema, grant.object_type) => grant }
+  # An entry's optional `key` is added to its map key. Existing entries keep their address, because a
+  # changed address makes Terraform revoke and grant the same privilege in no fixed order.
+  default_privileges_map = {
+    for grant in local._default_privileges :
+    join("-", compact([grant.role, grant.database, grant.schema, grant.object_type, grant.key])) => grant
+  }
 
-  _database_grants = [
-    for role in local._roles_with_passwords : merge(role.database_grants, { role = coalesce(role.database_grants.role, role.name) })
-    if try(role.database_grants, null) != null
-  ]
+  _database_grants = flatten([
+    for role in local._roles_with_passwords : [
+      for grant in coalesce(role.database_grants, []) : merge(grant, { role = coalesce(grant.role, role.name) })
+    ]
+  ])
   database_grants_map = { for grant in local._database_grants : format("%s-%s", grant.role, grant.database) => grant }
 
   _schema_grants = flatten([
@@ -30,14 +36,20 @@ locals {
       for grant in coalesce(role.sequence_grants, []) : merge(grant, { role = coalesce(grant.role, role.name) })
     ]
   ])
-  sequence_grants_map = { for grant in local._sequence_grants : format("%s-%s-%s", grant.role, grant.schema, grant.database) => grant }
+  sequence_grants_map = {
+    for grant in local._sequence_grants :
+    join("-", compact([grant.role, grant.schema, grant.database, grant.key])) => grant
+  }
 
   _table_grants = flatten([
     for role in local._roles_with_passwords : [
       for grant in coalesce(role.table_grants, []) : merge(grant, { role = coalesce(grant.role, role.name) })
     ]
   ])
-  table_grants_map = { for grant in local._table_grants : format("%s-%s-%s", grant.role, grant.schema, grant.database) => grant }
+  table_grants_map = {
+    for grant in local._table_grants :
+    join("-", compact([grant.role, grant.schema, grant.database, grant.key])) => grant
+  }
 
   databases_map = { for database in var.databases : database.name => database }
 
@@ -53,8 +65,8 @@ locals {
 }
 
 resource "random_password" "user_password" {
-  # If no password passed in, then use this to generate one
-  count = length(var.roles)
+  # Keyed by role name, so that removing or reordering roles does not rotate the other passwords.
+  for_each = toset([for role in var.roles : role.name if role.password == null])
 
   length = 33
   # Leave special characters out to avoid quoting and other issues.

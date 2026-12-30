@@ -41,12 +41,12 @@ variables {
             privileges = ["ALL"]
           }
         ]
-        database_grants = {
+        database_grants = [{
             role = "app_user"
             database = "app2"
             object_type = "database"
             privileges = ["CONNECT"]
-        }
+        }]
         schema_grants = [{
           role        = "app_user"
           database    = "app2"
