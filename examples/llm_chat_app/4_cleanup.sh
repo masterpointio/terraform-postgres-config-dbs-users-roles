@@ -26,7 +26,7 @@ WHERE datname = 'llm_chat_app' AND pid <> pg_backend_pid();
 echo ""
 echo "Step 2: Destroying Terraform-managed resources..."
 cd "$(dirname "${BASH_SOURCE[0]}")"
-tofu destroy -auto-approve
+"${TF:-tofu}" destroy -auto-approve
 
 echo ""
 echo "Step 3: Dropping any remaining roles not managed by Terraform (safety net)..."

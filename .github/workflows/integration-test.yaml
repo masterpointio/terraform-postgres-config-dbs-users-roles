@@ -10,11 +10,13 @@ on:
       - main
     paths:
       - "*.tf"
+      - aqua.yaml
       - examples/llm_chat_app/**
       - .github/workflows/integration-test.yaml
   pull_request:
     paths:
       - "*.tf"
+      - aqua.yaml
       - examples/llm_chat_app/**
       - .github/workflows/integration-test.yaml
   workflow_dispatch:
@@ -27,35 +29,36 @@ permissions: {}
 
 jobs:
   integration-test:
-    name: postgres ${{ matrix.postgres }}
+    name: ${{ matrix.tf }} / postgres ${{ matrix.pg.version }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    continue-on-error: ${{ matrix.allow_failure }}
+    continue-on-error: ${{ matrix.pg.allow_failure }}
     permissions:
       contents: read # for checkout
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # Set allow_failure: true (with a comment linking the issue) when a
-          # version has a known module or provider issue. Remove it once fixed.
-          # Images are pinned to an exact MAJOR.MINOR tag plus its digest. Postgres has no
-          # patch level: the minor number is the bug-fix release. Bump tag and digest together.
-          - postgres: "15"
+        tf: [tofu, terraform]
+        # Set allow_failure: true (with a comment linking the issue) when a
+        # version has a known module or provider issue. Remove it once fixed.
+        # Images are pinned to an exact MAJOR.MINOR tag plus its digest. Postgres has no
+        # patch level: the minor number is the bug-fix release. Bump tag and digest together.
+        pg:
+          - version: "15"
             image: postgres:15.19@sha256:724292da1f2e50bdccfc3302ce75bbba7f4a6076701b588cc795fcac65683550
             allow_failure: false
-          - postgres: "16"
+          - version: "16"
             image: postgres:16.15@sha256:1a6ab3f5345eb6dbe04a1349529caabdb0ab09293a09590fad07b2246bfa4b54
             allow_failure: false
-          - postgres: "17"
+          - version: "17"
             image: postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f
             allow_failure: false
-          - postgres: "18"
+          - version: "18"
             image: postgres:18.6@sha256:5a5a84b19854a9ffaa54082c166ff4ec27473a361e496e5ea167f298f2da9722
             allow_failure: false
     services:
       postgres:
-        image: ${{ matrix.image }}
+        image: ${{ matrix.pg.image }}
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -68,15 +71,29 @@ jobs:
     defaults:
       run:
         working-directory: examples/llm_chat_app
+    env:
+      TF: ${{ matrix.tf }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+      # Same install path as the tf-test workflow: versions come from aqua.yaml.
+      - name: Aqua cache
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
-          tofu_version: 1.9.1 # matches aqua.yaml
-          tofu_wrapper: false
+          path: ~/.local/share/aquaproj-aqua
+          key: v1-aqua-installer-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('aqua.yaml') }}
+          restore-keys: |
+            v1-aqua-installer-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Install aqua
+        uses: aquaproj/aqua-installer@d1fe50798dbadd4eb5b98957290ca175f6b4870f # v4.0.2
+        with:
+          aqua_version: v2.48.1
+
+      - name: Install ${{ matrix.tf }}
+        run: aqua install --tags "${TF}"
 
       # Mirrors the admin_user bootstrap documented in config.yaml.
       - name: Bootstrap admin_user
@@ -93,9 +110,11 @@ jobs:
           SQL
         # trunk-ignore-end(checkov/CKV_SECRET_6)
 
-      - name: tofu init
+      - name: Init
         id: init
-        run: tofu init -input=false
+        run: |
+          "${TF}" version
+          "${TF}" init -input=false
 
       - name: Apply
         id: apply
@@ -105,7 +124,8 @@ jobs:
       # declared grants and would show up as drift the grants didn't cause.
       - name: Drift check
         id: drift
-        run: tofu plan -input=false -detailed-exitcode
+        run: |
+          "${TF}" plan -input=false -detailed-exitcode
 
       - name: Create test objects
         id: fixtures
@@ -118,8 +138,8 @@ jobs:
       - name: Write results summary
         if: always()
         env:
-          PG_VERSION: ${{ matrix.postgres }}
-          ALLOW_FAILURE: ${{ matrix.allow_failure }}
+          PG_VERSION: ${{ matrix.pg.version }}
+          ALLOW_FAILURE: ${{ matrix.pg.allow_failure }}
           BOOTSTRAP: ${{ steps.bootstrap.outcome }}
           INIT: ${{ steps.init.outcome }}
           APPLY: ${{ steps.apply.outcome }}
@@ -136,7 +156,7 @@ jobs:
             esac
           }
           {
-            echo "### Integration test: postgres ${PG_VERSION}"
+            echo "### Integration test: ${TF} / postgres ${PG_VERSION}"
             echo ""
             if [ "${ALLOW_FAILURE}" = "true" ]; then
               echo "> [!WARNING]"
@@ -146,9 +166,9 @@ jobs:
             echo "| Phase | Step | Result |"
             echo "|---|---|---|"
             echo "| setup | bootstrap admin_user | $(status "${BOOTSTRAP}") |"
-            echo "| setup | tofu init | $(status "${INIT}") |"
+            echo "| setup | ${TF} init | $(status "${INIT}") |"
             echo "| apply | 1_apply_terraform.sh | $(status "${APPLY}") |"
-            echo "| drift | tofu plan -detailed-exitcode | $(status "${DRIFT}") |"
+            echo "| drift | ${TF} plan -detailed-exitcode | $(status "${DRIFT}") |"
             echo "| verify | 2_create_test_objects.sh | $(status "${FIXTURES}") |"
             echo "| verify | 3_run_verification_tests.sh | $(status "${VERIFY}") |"
           } >> "${GITHUB_STEP_SUMMARY}"
