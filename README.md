@@ -17,6 +17,21 @@ This repository serves as a [child module](https://opentofu.org/docs/language/mo
 1. Postgres user with `LOGIN` privileges.
 2. Postgres user should have appropriate privileges for the specifiic operations you're doing. For example, if you want to create a role, your postgres user should have the `CREATEROLE` privilege.
 
+### Apply and destroy with `-parallelism=1`
+
+Run this module with `-parallelism=1` when it manages grants:
+
+```bash
+tofu apply -parallelism=1
+```
+
+The `postgresql` provider locks one role at a time, so grants that run at the same time can collide:
+
+- On every PostgreSQL version, two grants that change the same database or schema ACL can fail with `tuple concurrently updated`. This is intermittent.
+- On PostgreSQL 16 and later with a non-superuser provider user, applies fail with `deadlock detected`. The `CREATEROLE` user is a member of every role it creates, so every grant waits for the same locks.
+
+A failed apply is safe to run again. To set the flag once, for example in CI or Spacelift, use the `TF_CLI_ARGS_apply` and `TF_CLI_ARGS_destroy` environment variables.
+
 ### Example
 
 Please see [examples/complete](./examples/complete) for a working example.

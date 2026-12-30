@@ -108,12 +108,14 @@ PGUSER=service_fastapi_rw PGPASSWORD=demo-password-fastapi-rw psql -c "SELECT * 
 
 ## Cleanup
 
-To destroy all resources:
+To drop the test objects and destroy all resources:
 
 ```bash
 cd examples/llm_chat_app
-tofu destroy -auto-approve
+./4_cleanup.sh
 ```
+
+A plain `tofu destroy` fails while the test objects exist, because the roles still own them.
 
 ## Troubleshooting
 
@@ -129,5 +131,4 @@ tofu destroy -auto-approve
 
 ### Role Already Exists
 
-- If re-running, you may need to destroy first: `tofu destroy -auto-approve`
-- Or manually drop roles using `4_cleanup.sh` script, or run individual DROP statements
+- If re-running, clean up first: `./4_cleanup.sh`
