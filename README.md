@@ -17,6 +17,21 @@ This repository serves as a [child module](https://opentofu.org/docs/language/mo
 1. Postgres user with `LOGIN` privileges.
 2. Postgres user should have appropriate privileges for the specifiic operations you're doing. For example, if you want to create a role, your postgres user should have the `CREATEROLE` privilege.
 
+### Apply and destroy with `-parallelism=1`
+
+Run this module with `-parallelism=1` when it manages grants:
+
+```bash
+tofu apply -parallelism=1
+```
+
+The `postgresql` provider locks one role at a time, so grants that run at the same time can collide:
+
+- On every PostgreSQL version, two grants that change the same database or schema ACL can fail with `tuple concurrently updated`. This is intermittent.
+- On PostgreSQL 16 and later with a non-superuser provider user, applies fail with `deadlock detected`. The `CREATEROLE` user is a member of every role it creates, so every grant waits for the same locks.
+
+A failed apply is safe to run again. To set the flag once, for example in CI or Spacelift, use the `TF_CLI_ARGS_apply` and `TF_CLI_ARGS_destroy` environment variables.
+
 ### Example
 
 Please see [examples/complete](./examples/complete) for a working example.
@@ -122,6 +137,36 @@ module "postgres_automation" {
 }
 ```
 
+### Role membership
+
+List the roles that a role belongs to in its `roles` attribute. Entries can be other roles from `var.roles` (nested to any depth, in any order), built-in roles such as `pg_monitor`, or roles that already exist on the server such as `rds_iam`.
+
+```hcl
+roles = [
+  { name = "role_service_ro" },
+  { name = "role_service_rw", roles = ["role_service_ro"] },
+  { name = "service_api", login = true, roles = ["role_service_rw", "rds_iam"] },
+]
+```
+
+Each membership is its own `postgresql_grant_role` resource, so adding or removing an entry changes only that membership and never recreates the role.
+
+- Memberships are not authoritative. A membership granted outside this module is left in place.
+- On PostgreSQL 16 and later, the provider user needs `ADMIN OPTION` on every role it grants that it did not create.
+
+### Several grants in one schema
+
+A role can have one `table_grants`, `sequence_grants` or `default_privileges` entry per database and schema (and per `object_type` for default privileges). To add another, for example for different `objects` or a second `owner`, give the additional entry a `key`:
+
+```hcl
+table_grants = [
+  { database = "app", schema = "public", objects = ["users"], privileges = ["SELECT"] },
+  { key = "audit", database = "app", schema = "public", objects = ["audit"], privileges = ["INSERT"] },
+]
+```
+
+The `key` becomes part of the resource address. Do not add or change a `key` on an entry that is already applied: Terraform would revoke and re-grant that privilege, in no fixed order.
+
 <!-- BEGINNING OF PRE-COMMIT-TERRAFORM DOCS HOOK -->
 <!-- prettier-ignore-start -->
 <!-- markdownlint-disable MD060 -->
@@ -130,14 +175,14 @@ module "postgres_automation" {
 | Name | Version |
 |------|---------|
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.0 |
-| <a name="requirement_postgresql"></a> [postgresql](#requirement\_postgresql) | >= 1 |
+| <a name="requirement_postgresql"></a> [postgresql](#requirement\_postgresql) | >= 1.9 |
 | <a name="requirement_random"></a> [random](#requirement\_random) | >= 3 |
 
 ## Providers
 
 | Name | Version |
 |------|---------|
-| <a name="provider_postgresql"></a> [postgresql](#provider\_postgresql) | >= 1 |
+| <a name="provider_postgresql"></a> [postgresql](#provider\_postgresql) | >= 1.9 |
 | <a name="provider_random"></a> [random](#provider\_random) | >= 3 |
 
 ## Modules
@@ -156,8 +201,8 @@ module "postgres_automation" {
 | [postgresql_grant.schema_access](https://registry.terraform.io/providers/cyrilgdn/postgresql/latest/docs/resources/grant) | resource |
 | [postgresql_grant.sequence_access](https://registry.terraform.io/providers/cyrilgdn/postgresql/latest/docs/resources/grant) | resource |
 | [postgresql_grant.table_access](https://registry.terraform.io/providers/cyrilgdn/postgresql/latest/docs/resources/grant) | resource |
-| [postgresql_role.base_role](https://registry.terraform.io/providers/cyrilgdn/postgresql/latest/docs/resources/role) | resource |
-| [postgresql_role.dependent_role](https://registry.terraform.io/providers/cyrilgdn/postgresql/latest/docs/resources/role) | resource |
+| [postgresql_grant_role.role_membership](https://registry.terraform.io/providers/cyrilgdn/postgresql/latest/docs/resources/grant_role) | resource |
+| [postgresql_role.role](https://registry.terraform.io/providers/cyrilgdn/postgresql/latest/docs/resources/role) | resource |
 | [random_password.user_password](https://registry.terraform.io/providers/hashicorp/random/latest/docs/resources/password) | resource |
 
 ## Inputs
@@ -180,7 +225,7 @@ module "postgres_automation" {
 | <a name="input_name"></a> [name](#input\_name) | ID element. Usually the component or solution name, e.g. 'app' or 'jenkins'.<br/>This is the only ID element not also included as a `tag`.<br/>The "name" tag is set to the full `id` string. There is no tag with the value of the `name` input. | `string` | `null` | no |
 | <a name="input_namespace"></a> [namespace](#input\_namespace) | ID element. Usually an abbreviation of your organization name, e.g. 'eg' or 'cp', to help ensure generated IDs are globally unique | `string` | `null` | no |
 | <a name="input_regex_replace_chars"></a> [regex\_replace\_chars](#input\_regex\_replace\_chars) | Terraform regular expression (regex) string.<br/>Characters matching the regex will be removed from the ID elements.<br/>If not set, `"/[^a-zA-Z0-9-]/"` is used to remove all characters other than hyphens, letters and digits. | `string` | `null` | no |
-| <a name="input_roles"></a> [roles](#input\_roles) | List of static postgres roles to create and related permissions. These are for applications that use static credentials and don't use IAM DB Auth. See defaults: https://registry.terraform.io/providers/cyrilgdn/postgresql/latest/docs/resources/postgresql_role | <pre>list(object({<br/>    # Role attributes. See defaults: https://registry.terraform.io/providers/cyrilgdn/postgresql/latest/docs/resources/postgresql_role<br/>    name                      = string<br/>    superuser                 = optional(bool)<br/>    create_database           = optional(bool)<br/>    create_role               = optional(bool)<br/>    inherit                   = optional(bool)<br/>    login                     = optional(bool)<br/>    replication               = optional(bool)<br/>    bypass_row_level_security = optional(bool)<br/>    connection_limit          = optional(number)<br/>    encrypted_password        = optional(bool)<br/>    password                  = optional(string)<br/>    roles                     = optional(list(string))<br/>    search_path               = optional(list(string))<br/>    valid_until               = optional(string)<br/>    skip_drop_role            = optional(bool)<br/>    skip_reassign_owned       = optional(bool)<br/>    statement_timeout         = optional(number)<br/>    assume_role               = optional(string)<br/><br/>    # Grants for this role. Each grant's `role` defaults to this entry's `name`.<br/>    default_privileges = optional(list(object({<br/>      role        = optional(string) # defaults to the parent role's name<br/>      database    = string<br/>      schema      = string<br/>      owner       = string<br/>      object_type = string<br/>      privileges  = list(string)<br/>    })))<br/>    database_grants = optional(object({<br/>      role        = optional(string) # defaults to the parent role's name<br/>      database    = string<br/>      object_type = string<br/>      privileges  = list(string)<br/>    }))<br/>    schema_grants = optional(list(object({<br/>      role        = optional(string) # defaults to the parent role's name<br/>      database    = string<br/>      schema      = string<br/>      object_type = optional(string, "schema")<br/>      privileges  = list(string)<br/>    })))<br/>    sequence_grants = optional(list(object({<br/>      role        = optional(string) # defaults to the parent role's name<br/>      database    = string<br/>      schema      = string<br/>      object_type = optional(string, "sequence")<br/>      objects     = optional(list(string))<br/>      privileges  = list(string)<br/>    })))<br/>    table_grants = optional(list(object({<br/>      role        = optional(string) # defaults to the parent role's name<br/>      database    = string<br/>      schema      = string<br/>      object_type = optional(string, "table")<br/>      objects     = optional(list(string))<br/>      privileges  = list(string)<br/>    })))<br/>  }))</pre> | `[]` | no |
+| <a name="input_roles"></a> [roles](#input\_roles) | List of static postgres roles to create and related permissions. These are for applications that use static credentials and don't use IAM DB Auth. See defaults: https://registry.terraform.io/providers/cyrilgdn/postgresql/latest/docs/resources/postgresql_role | <pre>list(object({<br/>    # Role attributes. See defaults: https://registry.terraform.io/providers/cyrilgdn/postgresql/latest/docs/resources/postgresql_role<br/>    name                      = string<br/>    superuser                 = optional(bool)<br/>    create_database           = optional(bool)<br/>    create_role               = optional(bool)<br/>    inherit                   = optional(bool)<br/>    login                     = optional(bool)<br/>    replication               = optional(bool)<br/>    bypass_row_level_security = optional(bool)<br/>    connection_limit          = optional(number)<br/>    encrypted_password        = optional(bool)<br/>    password                  = optional(string)<br/>    roles                     = optional(list(string)) # memberships; not authoritative, see README "Role membership"<br/>    search_path               = optional(list(string))<br/>    valid_until               = optional(string)<br/>    skip_drop_role            = optional(bool)<br/>    skip_reassign_owned       = optional(bool)<br/>    statement_timeout         = optional(number)<br/>    assume_role               = optional(string)<br/><br/>    # Grants for this role. Each grant's `role` defaults to this entry's `name`.<br/>    default_privileges = optional(list(object({<br/>      role        = optional(string) # defaults to the parent role's name<br/>      key         = optional(string) # needed only to tell apart entries that otherwise share a key<br/>      database    = string<br/>      schema      = string<br/>      owner       = string<br/>      object_type = string<br/>      privileges  = list(string)<br/>    })))<br/>    database_grants = optional(list(object({<br/>      role        = optional(string) # defaults to the parent role's name<br/>      database    = string<br/>      object_type = optional(string, "database")<br/>      privileges  = list(string)<br/>    })))<br/>    schema_grants = optional(list(object({<br/>      role        = optional(string) # defaults to the parent role's name<br/>      database    = string<br/>      schema      = string<br/>      object_type = optional(string, "schema")<br/>      privileges  = list(string)<br/>    })))<br/>    sequence_grants = optional(list(object({<br/>      role        = optional(string) # defaults to the parent role's name<br/>      key         = optional(string) # needed only to tell apart entries that otherwise share a key<br/>      database    = string<br/>      schema      = string<br/>      object_type = optional(string, "sequence")<br/>      objects     = optional(list(string))<br/>      privileges  = list(string)<br/>    })))<br/>    table_grants = optional(list(object({<br/>      role        = optional(string) # defaults to the parent role's name<br/>      key         = optional(string) # needed only to tell apart entries that otherwise share a key<br/>      database    = string<br/>      schema      = string<br/>      object_type = optional(string, "table")<br/>      objects     = optional(list(string))<br/>      privileges  = list(string)<br/>    })))<br/>  }))</pre> | `[]` | no |
 | <a name="input_stage"></a> [stage](#input\_stage) | ID element. Usually used to indicate role, e.g. 'prod', 'staging', 'source', 'build', 'test', 'deploy', 'release' | `string` | `null` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | Additional tags (e.g. `{'BusinessUnit': 'XYZ'}`).<br/>Neither the tag keys nor the tag values will be modified by this module. | `map(string)` | `{}` | no |
 | <a name="input_tenant"></a> [tenant](#input\_tenant) | ID element \_(Rarely used, not included by default)\_. A customer identifier, indicating who this instance of a resource is for | `string` | `null` | no |
@@ -189,12 +234,11 @@ module "postgres_automation" {
 
 | Name | Description |
 |------|-------------|
-| <a name="output_base_roles"></a> [base\_roles](#output\_base\_roles) | Base roles (group roles, no dependencies on other custom roles) |
 | <a name="output_database_access"></a> [database\_access](#output\_database\_access) | n/a |
 | <a name="output_databases"></a> [databases](#output\_databases) | n/a |
 | <a name="output_default_privileges"></a> [default\_privileges](#output\_default\_privileges) | n/a |
-| <a name="output_dependent_roles"></a> [dependent\_roles](#output\_dependent\_roles) | Dependent roles (login roles that inherit from other custom roles) |
-| <a name="output_roles"></a> [roles](#output\_roles) | All created roles (both base and dependent) |
+| <a name="output_role_memberships"></a> [role\_memberships](#output\_role\_memberships) | Role memberships, keyed by `<role>/<granted role>` |
+| <a name="output_roles"></a> [roles](#output\_roles) | All created roles, keyed by role name |
 | <a name="output_schema_access"></a> [schema\_access](#output\_schema\_access) | n/a |
 | <a name="output_sequence_access"></a> [sequence\_access](#output\_sequence\_access) | n/a |
 | <a name="output_table_access"></a> [table\_access](#output\_table\_access) | n/a |

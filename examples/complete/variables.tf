@@ -69,18 +69,19 @@ variable "roles" {
     # Grants for this role. Each grant's `role` defaults to this entry's `name`.
     default_privileges = optional(list(object({
       role        = optional(string) # defaults to the parent role's name
+      key         = optional(string) # needed only to tell apart entries that otherwise share a key
       database    = string
       schema      = string
       owner       = string
       object_type = string
       privileges  = list(string)
     })))
-    database_grants = optional(object({
+    database_grants = optional(list(object({
       role        = optional(string) # defaults to the parent role's name
       database    = string
-      object_type = string
+      object_type = optional(string, "database")
       privileges  = list(string)
-    }))
+    })))
     schema_grants = optional(list(object({
       role        = optional(string) # defaults to the parent role's name
       database    = string
@@ -90,6 +91,7 @@ variable "roles" {
     })))
     sequence_grants = optional(list(object({
       role        = optional(string) # defaults to the parent role's name
+      key         = optional(string) # needed only to tell apart entries that otherwise share a key
       database    = string
       schema      = string
       object_type = optional(string, "sequence")
@@ -98,6 +100,7 @@ variable "roles" {
     })))
     table_grants = optional(list(object({
       role        = optional(string) # defaults to the parent role's name
+      key         = optional(string) # needed only to tell apart entries that otherwise share a key
       database    = string
       schema      = string
       object_type = optional(string, "table")

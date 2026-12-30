@@ -1,7 +1,7 @@
 locals {
   # Roles without an explicit password get one from random_password.
-  _roles_with_passwords = [for idx, role in var.roles : merge(role, {
-    password = role.password != null ? role.password : random_password.user_password[idx].result
+  _roles_with_passwords = [for role in var.roles : merge(role, {
+    password = role.password != null ? role.password : random_password.user_password[role.name].result
   })]
 
   # Grant entries may omit `role`; when they do, it defaults to the parent role's name.
@@ -10,12 +10,18 @@ locals {
       for grant in coalesce(role.default_privileges, []) : merge(grant, { role = coalesce(grant.role, role.name) })
     ]
   ])
-  default_privileges_map = { for grant in local._default_privileges : format("%s-%s-%s-%s", grant.role, grant.database, grant.schema, grant.object_type) => grant }
+  # An entry's optional `key` is added to its map key. Existing entries keep their address, because a
+  # changed address makes Terraform revoke and grant the same privilege in no fixed order.
+  default_privileges_map = {
+    for grant in local._default_privileges :
+    join("-", compact([grant.role, grant.database, grant.schema, grant.object_type, grant.key])) => grant
+  }
 
-  _database_grants = [
-    for role in local._roles_with_passwords : merge(role.database_grants, { role = coalesce(role.database_grants.role, role.name) })
-    if try(role.database_grants, null) != null
-  ]
+  _database_grants = flatten([
+    for role in local._roles_with_passwords : [
+      for grant in coalesce(role.database_grants, []) : merge(grant, { role = coalesce(grant.role, role.name) })
+    ]
+  ])
   database_grants_map = { for grant in local._database_grants : format("%s-%s", grant.role, grant.database) => grant }
 
   _schema_grants = flatten([
@@ -30,48 +36,37 @@ locals {
       for grant in coalesce(role.sequence_grants, []) : merge(grant, { role = coalesce(grant.role, role.name) })
     ]
   ])
-  sequence_grants_map = { for grant in local._sequence_grants : format("%s-%s-%s", grant.role, grant.schema, grant.database) => grant }
+  sequence_grants_map = {
+    for grant in local._sequence_grants :
+    join("-", compact([grant.role, grant.schema, grant.database, grant.key])) => grant
+  }
 
   _table_grants = flatten([
     for role in local._roles_with_passwords : [
       for grant in coalesce(role.table_grants, []) : merge(grant, { role = coalesce(grant.role, role.name) })
     ]
   ])
-  table_grants_map = { for grant in local._table_grants : format("%s-%s-%s", grant.role, grant.schema, grant.database) => grant }
+  table_grants_map = {
+    for grant in local._table_grants :
+    join("-", compact([grant.role, grant.schema, grant.database, grant.key])) => grant
+  }
 
   databases_map = { for database in var.databases : database.name => database }
 
-  # Built-in PostgreSQL roles that don't need to be created by this module
-  builtin_roles = [
-    "pg_monitor",
-    "pg_read_all_data",
-    "pg_write_all_data",
-    "pg_read_all_settings",
-    "pg_read_all_stats",
-    "pg_stat_scan_tables", "pg_signal_backend", "pg_read_server_files",
-    "pg_write_server_files", "pg_execute_server_program", "pg_checkpoint", "pg_maintain",
-    "pg_create_subscription", "pg_use_reserved_connections"
-  ]
+  roles_map = { for role in local._roles_with_passwords : role.name => role }
 
-  # All custom role names being created by this module
-  custom_role_names = [for role in local._roles_with_passwords : role.name]
-
-  # Base roles: no `roles` attribute, or only referencing built-in PostgreSQL roles
-  base_roles_map = {
-    for role in local._roles_with_passwords : role.name => role
-    if try(role.roles, null) == null || alltrue([for r in coalesce(role.roles, []) : contains(local.builtin_roles, r)])
-  }
-
-  # Dependent roles: roles that reference other custom roles defined in this module
-  dependent_roles_map = {
-    for role in local._roles_with_passwords : role.name => role
-    if try(role.roles, null) != null && anytrue([for r in coalesce(role.roles, []) : contains(local.custom_role_names, r)])
-  }
+  # One entry per (role, granted role) pair, so that Terraform adds or removes a single membership at a time.
+  _role_memberships = flatten([
+    for role in var.roles : [
+      for granted in distinct(coalesce(role.roles, [])) : { role = role.name, grant_role = granted }
+    ]
+  ])
+  role_memberships_map = { for m in local._role_memberships : format("%s/%s", m.role, m.grant_role) => m }
 }
 
 resource "random_password" "user_password" {
-  # If no password passed in, then use this to generate one
-  count = length(var.roles)
+  # Keyed by role name, so that removing or reordering roles does not rotate the other passwords.
+  for_each = toset([for role in var.roles : role.name if role.password == null])
 
   length = 33
   # Leave special characters out to avoid quoting and other issues.
@@ -87,9 +82,8 @@ resource "postgresql_database" "logical_dbs" {
   connection_limit = each.value.connection_limit
 }
 
-# Base roles: roles with no dependencies on other custom roles (created first)
-resource "postgresql_role" "base_role" {
-  for_each = local.base_roles_map
+resource "postgresql_role" "role" {
+  for_each = local.roles_map
 
   name                      = each.value.name
   superuser                 = each.value.superuser
@@ -102,7 +96,6 @@ resource "postgresql_role" "base_role" {
   connection_limit          = each.value.connection_limit
   encrypted_password        = each.value.encrypted_password
   password                  = each.value.password
-  roles                     = each.value.roles
   search_path               = each.value.search_path
   valid_until               = each.value.valid_until
   skip_drop_role            = each.value.skip_drop_role
@@ -111,32 +104,23 @@ resource "postgresql_role" "base_role" {
   assume_role               = each.value.assume_role
 
   depends_on = [postgresql_database.logical_dbs]
+
+  # Memberships are managed by postgresql_grant_role.role_membership.
+  # Without this, the two resources revoke each other's memberships on every apply.
+  lifecycle {
+    ignore_changes = [roles]
+  }
 }
 
-# Dependent roles: roles that inherit from other custom roles (created after base roles)
-resource "postgresql_role" "dependent_role" {
-  for_each = local.dependent_roles_map
+# Memberships are a separate resource so that every role exists before any membership is granted.
+# This makes the nesting depth and the order of var.roles irrelevant.
+resource "postgresql_grant_role" "role_membership" {
+  for_each = local.role_memberships_map
 
-  name                      = each.value.name
-  superuser                 = each.value.superuser
-  create_database           = each.value.create_database
-  create_role               = each.value.create_role
-  inherit                   = each.value.inherit
-  login                     = each.value.login
-  replication               = each.value.replication
-  bypass_row_level_security = each.value.bypass_row_level_security
-  connection_limit          = each.value.connection_limit
-  encrypted_password        = each.value.encrypted_password
-  password                  = each.value.password
-  roles                     = each.value.roles
-  search_path               = each.value.search_path
-  valid_until               = each.value.valid_until
-  skip_drop_role            = each.value.skip_drop_role
-  skip_reassign_owned       = each.value.skip_reassign_owned
-  statement_timeout         = each.value.statement_timeout
-  assume_role               = each.value.assume_role
+  role       = each.value.role
+  grant_role = each.value.grant_role
 
-  depends_on = [postgresql_database.logical_dbs, postgresql_role.base_role]
+  depends_on = [postgresql_role.role]
 }
 
 resource "postgresql_default_privileges" "privileges" {
@@ -152,7 +136,7 @@ resource "postgresql_default_privileges" "privileges" {
   object_type = each.value.object_type
   privileges  = each.value.privileges
 
-  depends_on = [postgresql_database.logical_dbs, postgresql_role.base_role, postgresql_role.dependent_role]
+  depends_on = [postgresql_database.logical_dbs, postgresql_role.role, postgresql_grant_role.role_membership]
 }
 
 resource "postgresql_grant" "database_access" {
@@ -163,7 +147,7 @@ resource "postgresql_grant" "database_access" {
   object_type = each.value.object_type
   privileges  = each.value.privileges
 
-  depends_on = [postgresql_database.logical_dbs, postgresql_role.base_role, postgresql_role.dependent_role]
+  depends_on = [postgresql_database.logical_dbs, postgresql_role.role, postgresql_grant_role.role_membership]
 }
 
 resource "postgresql_grant" "schema_access" {
@@ -175,7 +159,7 @@ resource "postgresql_grant" "schema_access" {
   object_type = each.value.object_type
   privileges  = each.value.privileges
 
-  depends_on = [postgresql_database.logical_dbs, postgresql_role.base_role, postgresql_role.dependent_role]
+  depends_on = [postgresql_database.logical_dbs, postgresql_role.role, postgresql_grant_role.role_membership]
 }
 
 resource "postgresql_grant" "table_access" {
@@ -188,7 +172,7 @@ resource "postgresql_grant" "table_access" {
   privileges  = each.value.privileges
   objects     = try(each.value.objects, null)
 
-  depends_on = [postgresql_database.logical_dbs, postgresql_role.base_role, postgresql_role.dependent_role]
+  depends_on = [postgresql_database.logical_dbs, postgresql_role.role, postgresql_grant_role.role_membership]
 }
 
 resource "postgresql_grant" "sequence_access" {
@@ -201,6 +185,6 @@ resource "postgresql_grant" "sequence_access" {
   privileges  = each.value.privileges
   objects     = try(each.value.objects, null)
 
-  depends_on = [postgresql_database.logical_dbs, postgresql_role.base_role, postgresql_role.dependent_role]
+  depends_on = [postgresql_database.logical_dbs, postgresql_role.role, postgresql_grant_role.role_membership]
 }
 

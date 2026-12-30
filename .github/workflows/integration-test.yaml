@@ -115,6 +115,11 @@ jobs:
         id: verify
         run: ./3_run_verification_tests.sh
 
+      # Runs last so that a broken cleanup script is caught here, not by the next person who uses it.
+      - name: Clean up
+        id: cleanup
+        run: ./4_cleanup.sh
+
       - name: Write results summary
         if: always()
         env:
@@ -126,6 +131,7 @@ jobs:
           DRIFT: ${{ steps.drift.outcome }}
           FIXTURES: ${{ steps.fixtures.outcome }}
           VERIFY: ${{ steps.verify.outcome }}
+          CLEANUP: ${{ steps.cleanup.outcome }}
         run: |
           status() {
             case "$1" in
@@ -151,4 +157,5 @@ jobs:
             echo "| drift | tofu plan -detailed-exitcode | $(status "${DRIFT}") |"
             echo "| verify | 2_create_test_objects.sh | $(status "${FIXTURES}") |"
             echo "| verify | 3_run_verification_tests.sh | $(status "${VERIFY}") |"
+            echo "| cleanup | 4_cleanup.sh | $(status "${CLEANUP}") |"
           } >> "${GITHUB_STEP_SUMMARY}"

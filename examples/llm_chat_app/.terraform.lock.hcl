@@ -3,7 +3,7 @@
 
 provider "registry.opentofu.org/cyrilgdn/postgresql" {
   version     = "1.26.0"
-  constraints = ">= 1.0.0, ~> 1.0"
+  constraints = "~> 1.0, >= 1.9.0"
   hashes = [
     "h1:8bXFg6KkLzUAd44WUnqSxVY0pqXALT14h59OlYq3UTY=",
     "zh:0f2ec2bb24f8bb9eb232f1650d6459a2bac732bf91bbc08b27ae5519bee89486",

@@ -52,12 +52,11 @@ roles:
   - name: role_service_migration
     login: false
     database_grants:
-      database: llm_chat_app
-      object_type: database
-      privileges:
-        - CREATE
-        - CONNECT
-        - TEMPORARY
+      - database: llm_chat_app
+        privileges:
+          - CREATE
+          - CONNECT
+          - TEMPORARY
     schema_grants:
       - database: llm_chat_app
         schema: app
@@ -102,9 +101,8 @@ roles:
   - name: role_service_rw
     login: false
     database_grants:
-      database: llm_chat_app
-      object_type: database
-      privileges: [CONNECT]
+      - database: llm_chat_app
+        privileges: [CONNECT]
     schema_grants:
       - database: llm_chat_app
         schema: app
@@ -138,10 +136,9 @@ roles:
   - name: role_service_ro
     login: false
     database_grants:
-      database: llm_chat_app
-      object_type: database
-      privileges:
-        - CONNECT
+      - database: llm_chat_app
+        privileges:
+          - CONNECT
     schema_grants:
       - database: llm_chat_app
         schema: app

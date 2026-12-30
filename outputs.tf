@@ -3,21 +3,14 @@ output "databases" {
 }
 
 output "roles" {
-  description = "All created roles (both base and dependent)"
-  value       = merge(postgresql_role.base_role, postgresql_role.dependent_role)
+  description = "All created roles, keyed by role name"
+  value       = postgresql_role.role
   sensitive   = true
 }
 
-output "base_roles" {
-  description = "Base roles (group roles, no dependencies on other custom roles)"
-  value       = postgresql_role.base_role
-  sensitive   = true
-}
-
-output "dependent_roles" {
-  description = "Dependent roles (login roles that inherit from other custom roles)"
-  value       = postgresql_role.dependent_role
-  sensitive   = true
+output "role_memberships" {
+  description = "Role memberships, keyed by `<role>/<granted role>`"
+  value       = postgresql_grant_role.role_membership
 }
 
 output "database_access" {

@@ -5,8 +5,8 @@ Database grants are the top of the privilege stack. A role with no database
 privileges cannot reach anything inside it, no matter what schema or table
 grants it holds.
 
-Unlike the other grant types, `database_grants` is a single object per role,
-not a list, because a role only needs one grant per database.
+Like the other grant types, `database_grants` is a list, so one role can hold
+grants on several databases. A role can have only one entry per database.
 
 ## Privileges
 
@@ -63,9 +63,8 @@ without `CONNECT`.
 ```yaml
 database_grants:
   # role defaults to the parent role's name
-  database: llm_chat_app
-  object_type: database
-  privileges: [CONNECT, CREATE, TEMPORARY]
+  - database: llm_chat_app
+    privileges: [CONNECT, CREATE, TEMPORARY]
 ```
 
 ## References
