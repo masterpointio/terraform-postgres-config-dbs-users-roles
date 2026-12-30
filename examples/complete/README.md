@@ -18,7 +18,7 @@ It includes configurations for both an application role and a read-only role.
    ```bash
    terraform init
    terraform plan -var-file="fixtures.tfvars"
-   terraform apply -var-file="fixtures.tfvars"
+   terraform apply -parallelism=1 -var-file="fixtures.tfvars"
    ```
 
 ## Roles and Permissions
