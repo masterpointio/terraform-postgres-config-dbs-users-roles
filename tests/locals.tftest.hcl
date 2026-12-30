@@ -448,8 +448,9 @@ run "duplicate_schema_grants_are_rejected" {
 }
 
 # -----------------------------------------------------------------------------
-# Test: Generated passwords are keyed by role name, and only roles without an
-# explicit password get one. Reordering var.roles gives the same keys.
+# Test: Generated passwords are keyed by role name, one for every role, so that
+# for_each does not depend on `password`. Reordering var.roles gives the
+# same keys.
 # -----------------------------------------------------------------------------
 
 run "generated_passwords_are_keyed_by_role_name" {
@@ -469,7 +470,12 @@ run "generated_passwords_are_keyed_by_role_name" {
   }
 
   assert {
-    condition     = toset(keys(random_password.user_password)) == toset(["a", "c"])
-    error_message = "random_password should exist only for roles without a password, keyed by role name"
+    condition     = toset(keys(random_password.user_password)) == toset(["a", "c", "has_password"])
+    error_message = "random_password should exist for every role, keyed by role name"
+  }
+
+  assert {
+    condition     = nonsensitive(postgresql_role.role["has_password"].password) == "explicit"
+    error_message = "An explicit password should be used instead of the generated one"
   }
 }
