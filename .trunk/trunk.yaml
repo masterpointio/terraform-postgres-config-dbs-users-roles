@@ -21,7 +21,7 @@ lint:
     - terrascan
   enabled:
     - renovate@44.198.3
-    - tofu@1.13.2
+    - tofu@1.13.12
     - actionlint@1.7.12
     - checkov@3.4.0
     - git-diff-check
